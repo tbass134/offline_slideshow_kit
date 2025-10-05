@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Offline Slideshow</title>
+  <style>
+    :root { --bg: #111; --fg: #f5f5f5; --muted: #aaa; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .app { display: grid; grid-template-rows: 1fr auto; height: 100%; }
+    .stage { display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; }
+    img.slide { max-width:100%; max-height:100%; object-fit: contain; transition: opacity .25s ease; }
+    .caption { position:absolute; left:0; right:0; bottom:0; background: linear-gradient(transparent, rgba(0,0,0,.7)); padding: 24px 16px 12px; font-size: 14px; color:#fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+    .controls { display:flex; gap:.5rem; padding: .75rem; flex-wrap: wrap; align-items:center; justify-content:center; background: rgba(0,0,0,.5); border-top: 1px solid rgba(255,255,255,.06); }
+    button { appearance:none; border:1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.04); color: var(--fg); padding:.6rem .8rem; border-radius: 999px; font-weight: 600; letter-spacing:.2px; }
+    button:active { transform: translateY(1px); }
+    .meta { font-size: 12px; color: var(--muted); margin-left:.5rem; }
+    .hidden { display:none !important; }
+    .toast { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.75); color:#fff; padding:.5rem .75rem; border-radius:8px; font-size:12px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="stage" id="stage">
+    <img id="img" class="slide" alt="" />
+    <div id="caption" class="caption hidden"></div>
+  </div>
+  <div class="controls">
+    <button id="prev" title="← Prev">&#9664; Prev</button>
+    <button id="play" title="Space to toggle">Play</button>
+    <button id="next" title="Next →">Next &#9654;</button>
+    <button id="shuffle">Shuffle</button>
+    <button id="fit">Fit: Contain</button>
+    <button id="fs">Full Screen</button>
+    <span class="meta" id="counter"></span>
+    <span class="meta" id="status"></span>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script>
+/**
+ * SLIDES must be defined in slides-data.js placed next to this file.
+ * Each entry supports:
+ *   { src: "slides/myphoto.jpg", caption: "Optional text" }
+ * The helper script make_slides_list.py can generate this file for you.
+ */
+</script>
+<script src="slides-data.js"></script>
+<script>
+(function() {
+  // Define toast early so showToast() can use it immediately
+  const toast = document.getElementById('toast');
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.remove('hidden');
+    setTimeout(() => toast.classList.add('hidden'), 1800);
+  }
+  console.log("SLIDES:", SLIDES);
+
+  if (!SLIDES || !Array.isArray(SLIDES) || SLIDES.length === 0) {
+    document.getElementById('status').textContent = "Missing slides-data.js or empty SLIDES list.";
+    showToast("Add slides-data.js and images, then reload.");
+    return;
+  }
+
+  // Configuration
+  let intervalMs = 6000;
+  let autoPlay = true;
+  let fitMode = "contain";
+
+  // DOM references
+  const imgEl = document.getElementById('img');
+  const capEl = document.getElementById('caption');
+  const counter = document.getElementById('counter');
+  const status = document.getElementById('status');
+  const btnPrev = document.getElementById('prev');
+  const btnNext = document.getElementById('next');
+  const btnPlay = document.getElementById('play');
+  const btnShuffle = document.getElementById('shuffle');
+  const btnFit = document.getElementById('fit');
+  const btnFs = document.getElementById('fs');
+  const stage = document.getElementById('stage');
+
+  let idx = 0;
+  let timer = null;
+
+  function setFit(mode) {
+    fitMode = mode;
+    imgEl.style.objectFit = mode;
+    btnFit.textContent = "Fit: " + (mode === "contain" ? "Contain" : "Cover");
+  }
+
+  function show(i) {
+    if (i < 0) i = SLIDES.length - 1;
+    if (i >= SLIDES.length) i = 0;
+    idx = i;
+    const item = SLIDES[idx];
+    imgEl.style.opacity = 0;
+    const src = item.src;
+    const caption = item.caption || "";
+    const preloader = new Image();
+    preloader.onload = () => {
+      imgEl.src = src;
+      imgEl.alt = caption;
+      imgEl.style.opacity = 1;
+      capEl.textContent = caption;
+      capEl.classList.toggle('hidden', !caption);
+      counter.textContent = (idx + 1) + " / " + SLIDES.length;
+    };
+    preloader.onerror = () => {
+      status.textContent = "Failed to load: " + src;
+    };
+    preloader.src = src;
+    const nextIdx = (idx + 1) % SLIDES.length;
+    const nextPre = new Image(); nextPre.src = SLIDES[nextIdx].src;
+  }
+
+  function next() { show(idx + 1); }
+  function prev() { show(idx - 1); }
+
+  function play() {
+    if (timer) return;
+    btnPlay.textContent = "Pause";
+    timer = setInterval(next, intervalMs);
+    status.textContent = "Playing every " + (intervalMs/1000) + "s";
+  }
+
+  function pause() {
+    if (!timer) return;
+    clearInterval(timer); timer = null;
+    btnPlay.textContent = "Play";
+    status.textContent = "Paused";
+  }
+
+  function toggle() { timer ? pause() : play(); }
+
+  function shuffle() {
+    for (let i = SLIDES.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [SLIDES[i], SLIDES[j]] = [SLIDES[j], SLIDES[i]];
+    }
+    show(0);
+    showToast("Shuffled");
+  }
+
+  btnPrev.onclick = prev;
+  btnNext.onclick = next;
+  btnPlay.onclick = toggle;
+  btnShuffle.onclick = shuffle;
+  btnFit.onclick = () => setFit(fitMode === "contain" ? "cover" : "contain");
+  btnFs.onclick = () => {
+    const el = document.documentElement;
+    if (!document.fullscreenElement) el.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  };
+
+  addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') next();
+    else if (e.key === 'ArrowLeft') prev();
+    else if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.key.toLowerCase() === 'f') btnFs.click();
+  });
+
+  let sx = 0, sy = 0;
+  stage.addEventListener('touchstart', (e) => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY;
+  }, {passive:true});
+  stage.addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx; const dy = t.clientY - sy;
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 30) { dx < 0 ? next() : prev(); }
+    else { toggle(); }
+  }, {passive:true});
+
+  setFit(fitMode);
+  show(0);
+  if (autoPlay) play();
+})();
+</script>
+</body>
+</html>
